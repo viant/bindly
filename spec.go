@@ -238,7 +238,7 @@ func (b BindingSpec) ValidatePresenceOnly(target reflect.Type) error {
 	return nil
 }
 
-// ValidateBodyInputTag validates a native whole-body record collection policy.
+// ValidateBodyInputTag validates an explicit native whole-body collection policy.
 func (b BindingSpec) ValidateBodyInputTag(target reflect.Type) error {
 	if b.BodyInputTag == "" {
 		return nil

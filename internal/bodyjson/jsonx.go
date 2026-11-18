@@ -24,24 +24,25 @@ func compileInputRule(tag reflect.StructTag, typ reflect.Type) (inputRule, error
 func (r inputRule) active() bool                           { return r.policy.Active() }
 func (r inputRule) apply(raw []byte) ([]byte, bool, error) { return r.policy.Apply(raw) }
 
-// ValidateRootInputTag bounds root adaptation to the native record collection
-// policy. Unlike generic field jsonx, an unknown root option is never ignored.
+// ValidateRootInputTag bounds root adaptation to explicit native collection
+// policies. Unlike generic field jsonx, an unknown root option is never ignored.
 func ValidateRootInputTag(tag reflect.StructTag, target reflect.Type) error {
 	if tag == "" {
 		return nil
 	}
-	object := false
+	collection := false
 	for _, option := range strings.Split(tag.Get("jsonx"), ",") {
-		switch strings.TrimSpace(option) {
-		case "objectToSlice":
-			object = true
-		case "null=omit":
+		option = strings.TrimSpace(option)
+		switch {
+		case option == "objectToSlice", strings.HasPrefix(option, "wrapper="):
+			collection = true
+		case option == "null=omit":
 		default:
 			return fmt.Errorf("unsupported whole-body jsonx option %q", option)
 		}
 	}
-	if !object {
-		return fmt.Errorf("whole-body jsonx requires objectToSlice")
+	if !collection {
+		return fmt.Errorf("whole-body jsonx requires objectToSlice or wrapper")
 	}
 	_, err := compileInputRule(tag, target)
 	return err

@@ -123,7 +123,7 @@ func (i *Injector) CompilePlan(target reflect.Type, specs ...BindingSpec) (*Plan
 			}
 		}
 
-		if authored := resolved.Tag.Get("jsonx"); spec.Location.Kind == "body" && spec.Location.In == "" && hasObjectToSlicePolicy(authored) {
+		if authored := resolved.Tag.Get("jsonx"); hasBodyInputPolicy(authored, spec.Location) {
 			tag := reflect.StructTag("jsonx:" + strconv.Quote(authored))
 			if spec.BodyInputTag != "" && spec.BodyInputTag.Get("jsonx") != authored {
 				return nil, fmt.Errorf("binding %s has conflicting body input metadata", spec.Path)
@@ -247,11 +247,16 @@ func (p *Plan) ExplicitPresence(target any, path string) (present, hasMarker boo
 	return value.Bool(), true, nil
 }
 
-// Only the approved whole-body conversion opts into root policy ownership.
-// Other jsonx metadata keeps its existing owner and must not gain new restrictions.
-func hasObjectToSlicePolicy(authored string) bool {
+// Explicit wrapper metadata always enters admission, so an unsupported selected
+// body or non-body location cannot silently ignore the authored policy. Existing
+// objectToSlice field metadata retains its earlier whole-body inference boundary.
+func hasBodyInputPolicy(authored string, location state.Location) bool {
 	for _, option := range strings.Split(authored, ",") {
-		if strings.TrimSpace(option) == "objectToSlice" {
+		option = strings.TrimSpace(option)
+		if option == "wrapper" || strings.HasPrefix(option, "wrapper=") {
+			return true
+		}
+		if option == "objectToSlice" && location.Kind == "body" && location.In == "" {
 			return true
 		}
 	}
