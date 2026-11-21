@@ -14,6 +14,36 @@ import (
 // JSON decoding remains encoding/json's responsibility; this traversal only
 // projects source presence onto its already-decoded typed object graph.
 func MarkPresence(target reflect.Value, raw json.RawMessage, public bool, representations ...*xshape.Representation) error {
+	walk := presenceWalk{fields: make(map[reflect.Type][]xshape.Field)}
+	return walk.mark(target, raw, public, representations...)
+}
+
+// Reuse immutable metadata within a batch. Each row still derives its
+// presence from its own JSON and the representation at its position.
+type presenceWalk struct {
+	fields map[reflect.Type][]xshape.Field
+	plans  map[internalPlanKey]*internalPlan
+}
+
+func (w *presenceWalk) plan(target reflect.Type, representation *xshape.Representation) (*internalPlan, error) {
+	if representation == nil {
+		return compileInternalPlan(target, nil)
+	}
+	key := internalPlanKey{target: target, representation: representation}
+	if plan, ok := w.plans[key]; ok {
+		return plan, nil
+	}
+	plan, err := compileInternalPlan(target, nil, representation)
+	if err == nil {
+		if w.plans == nil {
+			w.plans = make(map[internalPlanKey]*internalPlan)
+		}
+		w.plans[key] = plan
+	}
+	return plan, err
+}
+
+func (w *presenceWalk) mark(target reflect.Value, raw json.RawMessage, public bool, representations ...*xshape.Representation) error {
 	var representation *xshape.Representation
 	if target.IsValid() {
 		representation = metadataForType(firstMetadata(representations), target.Type())
@@ -42,7 +72,7 @@ func MarkPresence(target reflect.Value, raw json.RawMessage, public bool, repres
 			if i >= target.Len() {
 				break
 			}
-			if err := MarkPresence(target.Index(i), value, public, metadataElement(representation)); err != nil {
+			if err := w.mark(target.Index(i), value, public, metadataElement(representation)); err != nil {
 				return err
 			}
 		}
@@ -58,7 +88,7 @@ func MarkPresence(target reflect.Value, raw json.RawMessage, public bool, repres
 			traverse = plan != nil && plan.selection
 		}
 		if traverse {
-			return markMapMetadata(target, raw, public, representation)
+			return w.markMapMetadata(target, raw, public, representation)
 		}
 	}
 	if target.Kind() != reflect.Struct {
@@ -68,9 +98,14 @@ func MarkPresence(target reflect.Value, raw json.RawMessage, public bool, repres
 	if err := json.Unmarshal(raw, &object); err != nil {
 		return nil
 	}
-	fields, err := xshape.Linked(target.Type()).Fields()
-	if err != nil {
-		return err
+	fields, ok := w.fields[target.Type()]
+	var err error
+	if !ok {
+		fields, err = xshape.Linked(target.Type()).Fields()
+		if err != nil {
+			return err
+		}
+		w.fields[target.Type()] = fields
 	}
 	marker := ""
 	for _, item := range fields {
@@ -96,7 +131,7 @@ func MarkPresence(target reflect.Value, raw json.RawMessage, public bool, repres
 		}
 	}
 	if public {
-		plan, err := compileInternalPlan(target.Type(), nil, representation)
+		plan, err := w.plan(target.Type(), representation)
 		if err != nil {
 			return err
 		}
@@ -121,10 +156,10 @@ func MarkPresence(target reflect.Value, raw json.RawMessage, public bool, repres
 					canonical[selected.field.Name] = member
 				}
 			}
-			return markCanonicalPresence(target, canonical, marker, plan)
+			return w.markCanonicalPresence(target, canonical, marker, plan)
 		}
 		if plan != nil && plan.hasInternal(map[*internalPlan]bool{}) && plan.kind == reflect.Struct {
-			return markCanonicalPresence(target, object, marker, plan)
+			return w.markCanonicalPresence(target, object, marker, plan)
 		}
 	}
 	for _, item := range fields {
@@ -159,7 +194,7 @@ func MarkPresence(target reflect.Value, raw json.RawMessage, public bool, repres
 		}
 		child, ok := (field.Access{Index: item.Index, Type: item.ReflectedType}).Value(target)
 		if ok {
-			if err = MarkPresence(child, value, public); err != nil {
+			if err = w.mark(child, value, public); err != nil {
 				return err
 			}
 		}
@@ -167,7 +202,7 @@ func MarkPresence(target reflect.Value, raw json.RawMessage, public bool, repres
 	return nil
 }
 
-func markCanonicalPresence(target reflect.Value, object map[string]json.RawMessage, marker string, plan *internalPlan) error {
+func (w *presenceWalk) markCanonicalPresence(target reflect.Value, object map[string]json.RawMessage, marker string, plan *internalPlan) error {
 	// Visit each selected field once. Native presence prefers its exact JSON
 	// name even when decoding merged values from other case variants.
 	for i := range plan.fields {
@@ -197,7 +232,7 @@ func markCanonicalPresence(target reflect.Value, object map[string]json.RawMessa
 		}
 		child, ok := (field.Access{Index: item.field.Field.Index, Type: item.field.Field.ReflectedType}).Value(target)
 		if ok {
-			if err := MarkPresence(child, raw, true, item.representation); err != nil {
+			if err := w.mark(child, raw, true, item.representation); err != nil {
 				return err
 			}
 		}
@@ -211,7 +246,7 @@ func metadataElement(representation *xshape.Representation) *xshape.Representati
 	}
 	return representation.Elem()
 }
-func markMapMetadata(target reflect.Value, raw json.RawMessage, public bool, metadata *xshape.Representation) error {
+func (w *presenceWalk) markMapMetadata(target reflect.Value, raw json.RawMessage, public bool, metadata *xshape.Representation) error {
 	if target.IsNil() {
 		return nil
 	}
@@ -252,7 +287,7 @@ func markMapMetadata(target reflect.Value, raw json.RawMessage, public bool, met
 		}
 		copy := reflect.New(value.Type()).Elem()
 		copy.Set(value)
-		if err = MarkPresence(copy, item.raw, public, metadataElement(metadata)); err != nil {
+		if err = w.mark(copy, item.raw, public, metadataElement(metadata)); err != nil {
 			return err
 		}
 		target.SetMapIndex(item.key, copy)
