@@ -14,23 +14,23 @@ import (
 // DecodePublic filters canonical internal members and normalizes default dates
 // before the existing typed JSON decoder and presence reconstruction.
 func DecodePublic(raw []byte, target reflect.Type, metadata ...*xshape.Representation) (any, error) {
-	return DecodePublicWithUnknownFieldPolicy(raw, target, structjson.IgnoreUnknown, metadata...)
+	return DecodePublicWithPolicies(raw, target, structjson.IgnoreUnknown, false, metadata...)
 }
 
-// DecodePublicWithUnknownFieldPolicy keeps public filtering, declared input
+// DecodePublicWithPolicies keeps public filtering, declared input
 // transforms and presence together while delegating admission to the existing
 // standard decoder policy.
-func DecodePublicWithUnknownFieldPolicy(raw []byte, target reflect.Type, policy structjson.UnknownFieldPolicy, metadata ...*xshape.Representation) (any, error) {
-	return decode(raw, target, true, policy, metadata...)
+func DecodePublicWithPolicies(raw []byte, target reflect.Type, policy structjson.UnknownFieldPolicy, rejectHiddenInputs bool, metadata ...*xshape.Representation) (any, error) {
+	return decode(raw, target, true, policy, rejectHiddenInputs, metadata...)
 }
 
 // VerifyTypedRoundtrip reconstructs only Replay.encodeField's immediately preceding
 // local marshal. Stored raw replay continues through the public body Source.
 func VerifyTypedRoundtrip(raw []byte, target reflect.Type) (any, error) {
-	return decode(raw, target, false, structjson.IgnoreUnknown)
+	return decode(raw, target, false, structjson.IgnoreUnknown, false)
 }
 
-func decode(raw []byte, target reflect.Type, public bool, policy structjson.UnknownFieldPolicy, metadata ...*xshape.Representation) (any, error) {
+func decode(raw []byte, target reflect.Type, public bool, policy structjson.UnknownFieldPolicy, rejectHiddenInputs bool, metadata ...*xshape.Representation) (any, error) {
 	representation := metadataForType(firstMetadata(metadata), target)
 	if strings.TrimSpace(string(raw)) == "null" {
 		return nil, nil
@@ -46,7 +46,7 @@ func decode(raw []byte, target reflect.Type, public bool, policy structjson.Unkn
 		return append(json.RawMessage(nil), raw...), nil
 	}
 	if public {
-		filtered, err := filterPublic(raw, target, true, representation)
+		filtered, err := filterPublic(raw, target, true, rejectHiddenInputs, representation)
 		if err != nil {
 			return nil, &input.Error{Cause: err}
 		}
@@ -82,5 +82,5 @@ func decode(raw []byte, target reflect.Type, public bool, policy structjson.Unkn
 // FilterPublic shares canonical JSON filtering with a registered JSON decoder.
 // The caller retains its existing decoder and native presence reconstruction.
 func FilterPublic(raw []byte, target reflect.Type, metadata ...*xshape.Representation) ([]byte, error) {
-	return filterPublic(raw, target, false, metadata...)
+	return filterPublic(raw, target, false, false, metadata...)
 }

@@ -20,15 +20,16 @@ import (
 )
 
 type Source struct {
-	representation *xshape.Representation
-	deferred       *deferredSource
-	raw            []byte
-	mediaType      string
-	exact          bool
-	aliases        map[string]string
-	decoders       *DecoderRegistry
-	unknownFields  structjson.UnknownFieldPolicy
-	multipart      *multipart.Form
+	representation     *xshape.Representation
+	deferred           *deferredSource
+	raw                []byte
+	mediaType          string
+	exact              bool
+	aliases            map[string]string
+	decoders           *DecoderRegistry
+	unknownFields      structjson.UnknownFieldPolicy
+	rejectHiddenInputs bool
+	multipart          *multipart.Form
 }
 type Option func(*Source)
 
@@ -40,6 +41,10 @@ func WithRepresentation(metadata *xshape.Representation) Option {
 		}
 	}
 }
+
+// WithRejectedHiddenInputs rejects JSON members excluded by an effective body
+// projection while retaining the existing handling of statically internal fields.
+func WithRejectedHiddenInputs() Option { return func(s *Source) { s.rejectHiddenInputs = true } }
 
 func WithExactFieldNames() Option { return func(s *Source) { s.exact = true } }
 func New(raw []byte, contentType string, aliases map[string]string, options ...Option) (*Source, error) {
@@ -59,7 +64,7 @@ func New(raw []byte, contentType string, aliases map[string]string, options ...O
 	if s.unknownFields != structjson.IgnoreUnknown && s.unknownFields != structjson.ErrorOnUnknown {
 		return nil, &input.Error{Cause: fmt.Errorf("unsupported body unknown-field policy %d", s.unknownFields)}
 	}
-	if s.unknownFields == structjson.ErrorOnUnknown {
+	if s.unknownFields == structjson.ErrorOnUnknown || s.rejectHiddenInputs {
 		if mediaType != "" && mediaType != "application/json" && !strings.HasSuffix(mediaType, "+json") {
 			return nil, &input.Error{Cause: fmt.Errorf("body unknown-field policy requires JSON media")}
 		}
@@ -157,7 +162,7 @@ func (s *Source) valueWithPolicies(ctx context.Context, target reflect.Type, nam
 	// A registry may change after New. Admission and dispatch must use the same
 	// resolved decoder so late registration cannot override native source policy.
 	decoder, configured := s.decoders.Lookup(s.mediaType)
-	if s.unknownFields == structjson.ErrorOnUnknown && configured {
+	if (s.unknownFields == structjson.ErrorOnUnknown || s.rejectHiddenInputs) && configured {
 		return nil, false, &input.Error{Cause: fmt.Errorf("body unknown-field policy requires the native JSON decoder")}
 	}
 	metadataDecoder, supportsRepresentation := decoder.(interface {
@@ -247,7 +252,7 @@ func (s *Source) valueWithPolicies(ctx context.Context, target reflect.Type, nam
 			return append(json.RawMessage(nil), raw...), true, nil
 		}
 		if !configured {
-			value, err := bodyjson.DecodePublicWithUnknownFieldPolicy(raw, target, s.unknownFields, s.representation)
+			value, err := bodyjson.DecodePublicWithPolicies(raw, target, s.unknownFields, s.rejectHiddenInputs, s.representation)
 			return value, true, err
 		}
 		if !bindingRepresentation {

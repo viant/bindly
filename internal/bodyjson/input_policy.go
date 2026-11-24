@@ -7,8 +7,9 @@ import (
 )
 
 type inputScopeState struct {
-	enabled   bool
-	ancestors []format.InputScope
+	enabled            bool
+	rejectHiddenInputs bool
+	ancestors          []format.InputScope
 }
 
 func selectInputMembers(raw []byte, names *format.InputNameMatcher, ancestors []format.InputScope) ([]bool, []format.InputMember, error) {

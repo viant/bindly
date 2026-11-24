@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/viant/bindly/input"
 	structunmarshal "github.com/viant/structology/encoding/json/unmarshal"
 	"github.com/viant/tagly/format"
 
@@ -40,6 +41,7 @@ type internalField struct {
 	representation *xshape.Representation
 	field          xshape.JSONField
 	denied         bool
+	projectedOut   bool
 	child          *internalPlan
 	input          inputRule
 }
@@ -181,6 +183,7 @@ func buildInternalPlan(target reflect.Type, memo map[internalPlanKey]*internalPl
 				childShape = representation.FieldShapeByIndex(field.Field.Index)
 			}
 			item := internalField{field: field, representation: childShape, denied: internalOwnerMetadata(target, field.Field.Index, representation)}
+			item.projectedOut = item.denied && representation != nil && !internalOwner(target, field.Field.Index)
 			if !item.denied {
 				item.input, err = compileInputRule(field.Field.Tag, field.Field.ReflectedType)
 				if err != nil {
@@ -230,7 +233,7 @@ func buildInternalPlan(target reflect.Type, memo map[internalPlanKey]*internalPl
 					}
 				}
 				if !retained {
-					plan.fields = append(plan.fields, internalField{field: originalField, denied: true})
+					plan.fields = append(plan.fields, internalField{field: originalField, denied: true, projectedOut: !internalOwner(target, originalField.Field.Index)})
 				}
 			}
 		}
@@ -295,9 +298,9 @@ func (p *internalPlan) field(name string) *internalField {
 	return nil
 }
 func excludeInternal(raw []byte, target reflect.Type) ([]byte, error) {
-	return filterPublic(raw, target, false)
+	return filterPublic(raw, target, false, false)
 }
-func filterPublic(raw []byte, target reflect.Type, normalizeDates bool, representations ...*xshape.Representation) ([]byte, error) {
+func filterPublic(raw []byte, target reflect.Type, normalizeDates, rejectHiddenInputs bool, representations ...*xshape.Representation) ([]byte, error) {
 	guards, guardErr := structunmarshal.ValidateInputGuards(target, metadataForType(firstMetadata(representations), target))
 	if guardErr != nil {
 		return nil, guardErr
@@ -318,7 +321,7 @@ func filterPublic(raw []byte, target reflect.Type, normalizeDates bool, represen
 	if err = json.Unmarshal(raw, &valid); err != nil {
 		return nil, err
 	}
-	return plan.filter(raw, normalizeDates, &dateState{values: map[string][]byte{}}, "$", &inputScopeState{enabled: guards})
+	return plan.filter(raw, normalizeDates, &dateState{values: map[string][]byte{}}, "$", &inputScopeState{enabled: guards, rejectHiddenInputs: rejectHiddenInputs})
 }
 func (p *internalPlan) filter(raw []byte, normalizeDates bool, dates *dateState, path string, scopes *inputScopeState) ([]byte, error) {
 	if !p.relevant(normalizeDates) {
@@ -464,6 +467,13 @@ func (p *internalPlan) filterObject(raw []byte, normalizeDates bool, dates *date
 		previous = end
 		keep := admitted == nil || admitted[occurrence]
 		occurrence++
+		var field *internalField
+		if p.kind == reflect.Struct && (keep || scopes.rejectHiddenInputs) {
+			field = p.field(key)
+			if scopes.rejectHiddenInputs && field != nil && field.projectedOut {
+				return nil, &input.HiddenInputError{Path: inputPointer(path, key)}
+			}
+		}
 		if !keep {
 			changed = true
 			continue
@@ -473,28 +483,25 @@ func (p *internalPlan) filterObject(raw []byte, normalizeDates bool, dates *date
 		if p.kind == reflect.Map {
 			dates.clear(childPath)
 		}
-		if p.kind == reflect.Struct {
-			field := p.field(key)
-			if field != nil {
-				if field.denied {
+		if field != nil {
+			if field.denied {
+				changed = true
+				continue
+			}
+			if normalizeDates && field.input.active() {
+				converted, omit, conversionErr := field.input.apply(value)
+				if conversionErr != nil {
+					return nil, fmt.Errorf("field %s: %w", key, conversionErr)
+				}
+				if omit {
 					changed = true
 					continue
 				}
-				if normalizeDates && field.input.active() {
-					converted, omit, conversionErr := field.input.apply(value)
-					if conversionErr != nil {
-						return nil, fmt.Errorf("field %s: %w", key, conversionErr)
-					}
-					if omit {
-						changed = true
-						continue
-					}
-					changed = changed || !bytes.Equal(value, converted)
-					value = converted
-				}
-				child = field.child
-				childPath = path + "/f" + strconv.Itoa(len(field.field.Name)) + ":" + field.field.Name
+				changed = changed || !bytes.Equal(value, converted)
+				value = converted
 			}
+			child = field.child
+			childPath = path + "/f" + strconv.Itoa(len(field.field.Name)) + ":" + field.field.Name
 		}
 		filtered, err := child.filter(value, normalizeDates, dates, childPath, scopes)
 		if err != nil {
