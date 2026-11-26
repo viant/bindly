@@ -77,9 +77,9 @@ func (p *internalPlan) validateRequired(raw []byte, path string) error {
 			if required && !present {
 				return fmt.Errorf("field %s.%s is required", path, field.field.Name)
 			}
-			// The decoder validates scalar choices. Their storage fields are not
-			// nested members of the request.
-			if present && !isScalarChoiceField(field.field.Field.Tag, field.field.Field.ReflectedType) {
+			// Scalar choices and integer wrappers have no nested required
+			// storage fields. The native decoder validates their wire forms.
+			if present && !isScalarChoiceField(field.field.Field.Tag, field.field.Field.ReflectedType) && field.input.policy.InputDomain().Wrapper == "" {
 				if err := field.child.validateRequired(value, path+"."+field.field.Name); err != nil {
 					return err
 				}
