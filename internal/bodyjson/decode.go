@@ -46,7 +46,7 @@ func decode(raw []byte, target reflect.Type, public bool, policy structjson.Unkn
 		return append(json.RawMessage(nil), raw...), nil
 	}
 	if public {
-		filtered, err := filterPublic(raw, target, true, rejectHiddenInputs, representation)
+		filtered, err := filterPublicWithPolicies(raw, target, true, rejectHiddenInputs, policy == structjson.ErrorOnUnknown, representation)
 		if err != nil {
 			return nil, &input.Error{Cause: err}
 		}

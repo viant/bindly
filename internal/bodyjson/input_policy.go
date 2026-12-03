@@ -9,6 +9,7 @@ import (
 type inputScopeState struct {
 	enabled            bool
 	rejectHiddenInputs bool
+	rejectUnknown      bool
 	ancestors          []format.InputScope
 }
 

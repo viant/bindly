@@ -1006,6 +1006,8 @@ github.com/viant/tagly v0.4.2-0.20261113170847-8ebc26802769 h1:hCkKV+T6pDLGYE+8x
 github.com/viant/tagly v0.4.2-0.20261113170847-8ebc26802769/go.mod h1:PauQQkHmAvL5lFGr4gIgi+PE0aUPggBIBYN34sX2Oes=
 github.com/viant/tagly v0.4.2-0.20261118013324-9d967f3fc916 h1:TJgxSXiRHsBm8PVdcgIdHxXUHH/+x3pTAi69i739kxQ=
 github.com/viant/tagly v0.4.2-0.20261118013324-9d967f3fc916/go.mod h1:PauQQkHmAvL5lFGr4gIgi+PE0aUPggBIBYN34sX2Oes=
+github.com/viant/tagly v0.4.2-0.20261130182428-31f894572d63 h1:eEJG/A3x4kJ+1cKgjA57lj9bikpwed0cqL+0+a0chqo=
+github.com/viant/tagly v0.4.2-0.20261130182428-31f894572d63/go.mod h1:6Ouh7p/TNXAaxh/WImC6/HLHhnhTcQ3lVlsg7RUUpW4=
 github.com/viant/toolbox v0.24.0/go.mod h1:OxMCG57V0PXuIP2HNQrtJf2CjqdmbrOx5EkMILuUhzM=
 github.com/viant/toolbox v0.34.5/go.mod h1:OxMCG57V0PXuIP2HNQrtJf2CjqdmbrOx5EkMILuUhzM=
 github.com/viant/toolbox v0.34.6-0.20221112031702-3e7cdde7f888 h1:iQ9ehV+Qev9s/L4eXFFaw3zvZVid+xTT5fW3G3ldEdk=

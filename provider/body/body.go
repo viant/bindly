@@ -214,7 +214,7 @@ func (s *Source) valueWithPolicies(ctx context.Context, target reflect.Type, nam
 		}
 
 		if tag != "" {
-			converted, omit, err := bodyjson.ApplyRootInputTag(raw, tag, target)
+			converted, omit, err := bodyjson.ApplyRootInputTag(raw, tag, target, s.unknownFields == structjson.ErrorOnUnknown)
 			if err != nil {
 				return nil, true, &input.Error{Cause: err}
 			}

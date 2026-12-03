@@ -301,6 +301,10 @@ func excludeInternal(raw []byte, target reflect.Type) ([]byte, error) {
 	return filterPublic(raw, target, false, false)
 }
 func filterPublic(raw []byte, target reflect.Type, normalizeDates, rejectHiddenInputs bool, representations ...*xshape.Representation) ([]byte, error) {
+	return filterPublicWithPolicies(raw, target, normalizeDates, rejectHiddenInputs, false, representations...)
+}
+
+func filterPublicWithPolicies(raw []byte, target reflect.Type, normalizeDates, rejectHiddenInputs, rejectUnknown bool, representations ...*xshape.Representation) ([]byte, error) {
 	guards, guardErr := structunmarshal.ValidateInputGuards(target, metadataForType(firstMetadata(representations), target))
 	if guardErr != nil {
 		return nil, guardErr
@@ -321,7 +325,7 @@ func filterPublic(raw []byte, target reflect.Type, normalizeDates, rejectHiddenI
 	if err = json.Unmarshal(raw, &valid); err != nil {
 		return nil, err
 	}
-	return plan.filter(raw, normalizeDates, &dateState{values: map[string][]byte{}}, "$", &inputScopeState{enabled: guards, rejectHiddenInputs: rejectHiddenInputs})
+	return plan.filter(raw, normalizeDates, &dateState{values: map[string][]byte{}}, "$", &inputScopeState{enabled: guards, rejectHiddenInputs: rejectHiddenInputs, rejectUnknown: rejectUnknown})
 }
 func (p *internalPlan) filter(raw []byte, normalizeDates bool, dates *dateState, path string, scopes *inputScopeState) ([]byte, error) {
 	if !p.relevant(normalizeDates) {
@@ -489,7 +493,7 @@ func (p *internalPlan) filterObject(raw []byte, normalizeDates bool, dates *date
 				continue
 			}
 			if normalizeDates && field.input.active() {
-				converted, omit, conversionErr := field.input.apply(value)
+				converted, omit, conversionErr := field.input.apply(value, scopes.rejectUnknown)
 				if conversionErr != nil {
 					return nil, fmt.Errorf("field %s: %w", key, conversionErr)
 				}

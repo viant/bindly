@@ -21,8 +21,13 @@ func compileInputRule(tag reflect.StructTag, typ reflect.Type) (inputRule, error
 	}
 	return inputRule{policy: policy}, nil
 }
-func (r inputRule) active() bool                           { return r.policy.Active() }
-func (r inputRule) apply(raw []byte) ([]byte, bool, error) { return r.policy.Apply(raw) }
+func (r inputRule) active() bool { return r.policy.Active() }
+func (r inputRule) apply(raw []byte, rejectUnknown bool) ([]byte, bool, error) {
+	if rejectUnknown {
+		return r.policy.ApplyStrict(raw)
+	}
+	return r.policy.Apply(raw)
+}
 
 // ValidateRootInputTag bounds root adaptation to explicit native collection
 // policies. Unlike generic field jsonx, an unknown root option is never ignored.
@@ -36,7 +41,7 @@ func ValidateRootInputTag(tag reflect.StructTag, target reflect.Type) error {
 		switch {
 		case option == "objectToSlice", strings.HasPrefix(option, "wrapper="):
 			collection = true
-		case option == "null=omit":
+		case option == "null=omit", option == "wrapperUnknown=ignore":
 		default:
 			return fmt.Errorf("unsupported whole-body jsonx option %q", option)
 		}
@@ -50,7 +55,7 @@ func ValidateRootInputTag(tag reflect.StructTag, target reflect.Type) error {
 
 // ApplyRootInputTag runs the same native policy as admitted record members.
 // Its result must feed filtering, typed decoding and presence together.
-func ApplyRootInputTag(raw []byte, tag reflect.StructTag, target reflect.Type) ([]byte, bool, error) {
+func ApplyRootInputTag(raw []byte, tag reflect.StructTag, target reflect.Type, rejectUnknown bool) ([]byte, bool, error) {
 	if err := ValidateRootInputTag(tag, target); err != nil {
 		return nil, false, err
 	}
@@ -58,5 +63,5 @@ func ApplyRootInputTag(raw []byte, tag reflect.StructTag, target reflect.Type) (
 	if err != nil {
 		return nil, false, err
 	}
-	return rule.apply(raw)
+	return rule.apply(raw, rejectUnknown)
 }

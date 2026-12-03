@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/viant/bindly/input"
 	structjson "github.com/viant/structology/encoding/json"
+	"github.com/viant/tagly/jsonx"
 )
 
 type unknownPolicyOwned struct{ Raw string }
@@ -114,4 +115,63 @@ func TestUnknownFieldPolicyPreservesDeferredCancellation(t *testing.T) {
 	source := NewDeferred(func(context.Context) (*Source, error) { t.Fatal("cancelled load ran"); return nil, nil })
 	_, _, err := source.Value(ctx, reflect.TypeFor[struct{}](), "")
 	require.True(t, errors.Is(err, context.Canceled))
+}
+
+func TestUnknownFieldPolicyInsideOptedInWrapper(t *testing.T) {
+	type payload struct {
+		IDs []int `json:"ids" jsonx:"wrapper=keys,wrapperUnknown=ignore"`
+	}
+	rootTag := reflect.StructTag(`jsonx:"wrapper=keys,wrapperUnknown=ignore"`)
+	for _, test := range []struct {
+		name   string
+		raw    string
+		opts   []Option
+		reject bool
+	}{
+		{name: "default allows opted-in extras", raw: `{"unused":{"keys":[99]},"keys":[2]}`},
+		{name: "explicit ignore allows opted-in extras", raw: `{"keys":[2],"unused":0}`, opts: []Option{WithUnknownFieldPolicy(structjson.IgnoreUnknown)}},
+		{name: "strict rejects opted-in extras", raw: `{"unused":{"keys":[99]},"keys":[2]}`, opts: []Option{WithUnknownFieldPolicy(structjson.ErrorOnUnknown)}, reject: true},
+		{name: "strict accepts bare array", raw: `[2]`, opts: []Option{WithUnknownFieldPolicy(structjson.ErrorOnUnknown)}},
+		{name: "strict accepts declared member", raw: `{"keys":[2]}`, opts: []Option{WithUnknownFieldPolicy(structjson.ErrorOnUnknown)}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Run("nested", func(t *testing.T) {
+				source, err := New([]byte(`{"ids":`+test.raw+`}`), "application/json", nil, test.opts...)
+				require.NoError(t, err)
+				value, found, err := source.Value(t.Context(), reflect.TypeFor[payload](), "")
+				if test.reject {
+					requireWrapperUnknownMember(t, err)
+					require.True(t, found)
+					return
+				}
+				require.NoError(t, err)
+				require.True(t, found)
+				require.Equal(t, []int{2}, value.(payload).IDs)
+			})
+			t.Run("root", func(t *testing.T) {
+				source, err := New([]byte(test.raw), "application/json", nil, test.opts...)
+				require.NoError(t, err)
+				value, found, err := source.ValueWithBodyInputTag(t.Context(), reflect.TypeFor[[]int](), "", rootTag)
+				if test.reject {
+					requireWrapperUnknownMember(t, err)
+					require.True(t, found)
+					return
+				}
+				require.NoError(t, err)
+				require.True(t, found)
+				require.Equal(t, []int{2}, value)
+			})
+		})
+	}
+}
+
+func requireWrapperUnknownMember(t *testing.T, err error) {
+	t.Helper()
+	var invalid *input.Error
+	require.ErrorAs(t, err, &invalid)
+	var wrapper *jsonx.WrapperError
+	require.ErrorAs(t, invalid.Cause, &wrapper)
+	message, public := wrapper.PublicMessage()
+	require.True(t, public)
+	require.Equal(t, `json: unknown field "unused"`, message)
 }

@@ -6,7 +6,7 @@ require (
 	github.com/stretchr/testify v1.11.1
 	github.com/viant/afs v1.29.0
 	github.com/viant/structology v0.10.2-0.20261113154705-bb64b70a292c
-	github.com/viant/tagly v0.4.2-0.20261118013324-9d967f3fc916
+	github.com/viant/tagly v0.4.2-0.20261130182428-31f894572d63
 )
 
 require (
