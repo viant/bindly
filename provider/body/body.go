@@ -16,10 +16,12 @@ import (
 	"github.com/viant/bindly/xform/conv"
 	"github.com/viant/structology"
 	structjson "github.com/viant/structology/encoding/json"
+	diagnostic "github.com/viant/structology/encoding/json/unmarshal"
 	xshape "github.com/viant/x/shape"
 )
 
 type Source struct {
+	rejection          *diagnostic.InputRejection
 	representation     *xshape.Representation
 	deferred           *deferredSource
 	raw                []byte
@@ -116,6 +118,27 @@ func (s *Source) ValueWithBodyRepresentation(ctx context.Context, target reflect
 	copy := *s
 	copy.representation = metadata
 	return copy.valueWithPolicies(ctx, target, name, policy, tag, true)
+}
+
+// ValueWithRejection preserves this source's public binding policies. The resolver
+// is held only by a call-local copy and is never installed on a reusable source.
+func (s *Source) ValueWithRejection(ctx context.Context, target reflect.Type, name string, metadata *xshape.Representation, policy string, tag reflect.StructTag, rejection diagnostic.InputRejection) (any, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
+	if s == nil {
+		return nil, false, nil
+	}
+	if s.deferred != nil {
+		resolved, err := s.resolve(ctx)
+		if err != nil {
+			return nil, false, err
+		}
+		return resolved.ValueWithRejection(ctx, target, name, metadata, policy, tag, rejection)
+	}
+	local := *s
+	local.rejection = &rejection
+	return local.ValueWithBodyRepresentation(ctx, target, name, metadata, policy, tag)
 }
 
 func (s *Source) valueWithPolicies(ctx context.Context, target reflect.Type, name, policy string, tag reflect.StructTag, bindingRepresentation bool) (any, bool, error) {
@@ -252,6 +275,10 @@ func (s *Source) valueWithPolicies(ctx context.Context, target reflect.Type, nam
 			return append(json.RawMessage(nil), raw...), true, nil
 		}
 		if !configured {
+			if s.rejection != nil {
+				value, err := bodyjson.DecodeWithRejection(ctx, raw, target, s.unknownFields, s.rejectHiddenInputs, s.representation, *s.rejection)
+				return value, true, err
+			}
 			value, err := bodyjson.DecodePublicWithPolicies(raw, target, s.unknownFields, s.rejectHiddenInputs, s.representation)
 			return value, true, err
 		}

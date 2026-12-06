@@ -16,8 +16,14 @@ import (
 	"github.com/viant/bindly/state"
 	"github.com/viant/bindly/xform/conv"
 	"github.com/viant/structology"
+	diagnostic "github.com/viant/structology/encoding/json/unmarshal"
 	xshape "github.com/viant/x/shape"
 )
+
+// BodyRejectionOwner optionally explains rejected native conversions for a single body binding.
+type BodyRejectionOwner interface {
+	BodyRejectionPolicy(binding BindingSpec, source, target reflect.Type) *diagnostic.InputRejection
+}
 
 type BindOption func(*bindOptions)
 type bindOptions struct {
@@ -266,7 +272,13 @@ func (s *invocation) bind(ctx context.Context, target any, plan *Plan) error {
 			if binding.rawBodyNullPolicy() {
 				providerPolicy = ""
 			}
-			result, err = s.resolveBindingResult(ctx, &binding.Location, sourceType, binding.Cacheable, providerPolicy, binding.PresenceOnly, binding.BodyRepresentation, binding.bodyRepresentationKey, binding.BodyInputTag)
+			var rejection *diagnostic.InputRejection
+			if binding.Location.Kind == "body" && !replaying && !s.captureSources && !binding.PresenceOnly && binding.Transformer == nil && sourceType == targetType {
+				if owner, ok := target.(BodyRejectionOwner); ok {
+					rejection = owner.BodyRejectionPolicy(binding, sourceType, targetType)
+				}
+			}
+			result, err = s.resolveBindingResult(ctx, &binding.Location, sourceType, binding.Cacheable, providerPolicy, binding.PresenceOnly, binding.BodyRepresentation, binding.bodyRepresentationKey, rejection, binding.BodyInputTag)
 		}
 		if !preparedValue && err == nil && binding.rawBodyNullPolicy() && result.found && nilValue(result.value) {
 			result.value, err = bodyprovider.NewEmptyRecord(targetType)
@@ -402,9 +414,9 @@ func (s *invocation) resolveWithPolicy(ctx context.Context, location *state.Loca
 }
 
 func (s *invocation) resolveResult(ctx context.Context, location *state.Location, target reflect.Type, cacheable *bool) (resolution, error) {
-	return s.resolveBindingResult(ctx, location, target, cacheable, "", false, nil, "")
+	return s.resolveBindingResult(ctx, location, target, cacheable, "", false, nil, "", nil)
 }
-func (s *invocation) resolveBindingResult(ctx context.Context, location *state.Location, target reflect.Type, cacheable *bool, bodyNullPolicy string, presenceOnly bool, representation *xshape.Representation, representationKey string, bodyInputTags ...reflect.StructTag) (resolution, error) {
+func (s *invocation) resolveBindingResult(ctx context.Context, location *state.Location, target reflect.Type, cacheable *bool, bodyNullPolicy string, presenceOnly bool, representation *xshape.Representation, representationKey string, rejection *diagnostic.InputRejection, bodyInputTags ...reflect.StructTag) (resolution, error) {
 	var bodyInputTag reflect.StructTag
 	if len(bodyInputTags) > 0 {
 		bodyInputTag = bodyInputTags[0]
@@ -431,7 +443,7 @@ func (s *invocation) resolveBindingResult(ctx context.Context, location *state.L
 			shouldCache = *cacheable
 		}
 		// Policy decoding owns fresh records and cannot reuse strict cache entries.
-		if bodyNullPolicy != "" {
+		if bodyNullPolicy != "" || rejection != nil {
 			shouldCache = false
 		}
 		cacheKey := resolutionKey{owner: current, location: *location, target: target, presenceOnly: presenceOnly, bodyInputTag: bodyInputTag, bodyRepresentation: representation}
@@ -496,6 +508,8 @@ func (s *invocation) resolveBindingResult(ctx context.Context, location *state.L
 		} else if raw != nil {
 			value, found, err = raw.CaptureSource(ctx, target, location.In)
 
+		} else if native, ok := valueLocator.(*bodyprovider.Source); ok && rejection != nil {
+			value, found, err = native.ValueWithRejection(ctx, target, location.In, representation, bodyNullPolicy, bodyInputTag, *rejection)
 		} else if representation != nil {
 			native, ok := valueLocator.(locator.BodyRepresentationLocator)
 			if !ok {

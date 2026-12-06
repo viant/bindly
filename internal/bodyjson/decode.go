@@ -2,9 +2,11 @@
 package bodyjson
 
 import (
+	"context"
 	"encoding/json"
 	"github.com/viant/bindly/input"
 	structjson "github.com/viant/structology/encoding/json"
+	diagnostic "github.com/viant/structology/encoding/json/unmarshal"
 	"github.com/viant/tagly/choice"
 	xshape "github.com/viant/x/shape"
 	"reflect"
@@ -83,4 +85,26 @@ func decode(raw []byte, target reflect.Type, public bool, policy structjson.Unkn
 // The caller retains its existing decoder and native presence reconstruction.
 func FilterPublic(raw []byte, target reflect.Type, metadata ...*xshape.Representation) ([]byte, error) {
 	return filterPublic(raw, target, false, false, metadata...)
+}
+
+// DecodeWithRejection uses the same public filtering and presence reconstruction
+// as ordinary decoding. Only the typed conversion traversal collects failures.
+func DecodeWithRejection(ctx context.Context, raw []byte, target reflect.Type, policy structjson.UnknownFieldPolicy, rejectHidden bool, metadata *xshape.Representation, rejection diagnostic.InputRejection) (any, error) {
+	metadata = metadataForType(metadata, target)
+	filtered, err := filterPublicWithPolicies(raw, target, true, rejectHidden, policy == structjson.ErrorOnUnknown, metadata)
+	if err != nil {
+		return nil, &input.Error{Cause: err}
+	}
+	decoder := diagnostic.NewStandardDecoder(metadata).WithUnknownFieldPolicy(diagnostic.UnknownFieldPolicy(policy))
+	result, err := decoder.DecodeForValidation(ctx, filtered, target, rejection)
+	if err != nil {
+		enrichArrayTypeError(filtered, target, err)
+		return nil, &input.Error{Cause: err}
+	}
+	value := reflect.New(target).Elem()
+	value.Set(reflect.ValueOf(result))
+	if err := MarkPresence(value, filtered, true, metadata); err != nil {
+		return nil, err
+	}
+	return value.Interface(), nil
 }
