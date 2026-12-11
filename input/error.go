@@ -26,6 +26,15 @@ func (e *Error) StatusCode() int {
 }
 func (e *Error) Unwrap() error { return e.Cause }
 
+// RequiredFieldError identifies an absent field declared by a whole JSON body.
+type RequiredFieldError struct {
+	Field string
+}
+
+func (e *RequiredFieldError) Error() string {
+	return fmt.Sprintf("field $.%s is required", e.Field)
+}
+
 // HiddenInputError describes a submitted field excluded by the effective body
 // contract. Path contains its JSON Pointer, without any submitted value.
 type HiddenInputError struct {
