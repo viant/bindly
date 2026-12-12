@@ -2,9 +2,14 @@ package body
 
 import (
 	"context"
-	"github.com/viant/tagly/choice"
+	"encoding/json"
 	"reflect"
 	"testing"
+
+	"github.com/stretchr/testify/require"
+	"github.com/viant/bindly/input"
+	"github.com/viant/tagly/choice"
+	"github.com/viant/x/shape"
 )
 
 func TestRequiredPresenceIsExplicitAndNotTruthiness(t *testing.T) {
@@ -54,4 +59,46 @@ func TestRequiredPresenceUsesScalarChoiceWireShape(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRequiredPresenceReportsBatchCollectionField(t *testing.T) {
+	type row struct {
+		Name       string   `json:"name" required:"true"`
+		Categories []string `json:"categories"`
+		Hidden     []string `json:"hidden"`
+	}
+	target := reflect.TypeFor[[]*row]()
+	walker, err := shape.CompileRewrite(target)
+	require.NoError(t, err)
+	metadata, err := walker.RewriteRepresentation(func(_ string, _ reflect.Type, field *shape.FieldMetadata) (*shape.FieldMetadata, error) {
+		if field.Name == "Hidden" {
+			return &shape.FieldMetadata{Name: field.Name, Tag: `json:"-" internal:"true"`}, nil
+		}
+		return nil, nil
+	})
+	require.NoError(t, err)
+	source, err := New([]byte(`{"data":[{"name":"first","categories":[],"hidden":"private-marker"},{"name":"second","categories":"submitted-value-marker"}]}`), "application/json", nil)
+	require.NoError(t, err)
+
+	_, _, err = source.ValueWithBodyRepresentation(t.Context(), target, "data", metadata, "", "")
+	var mismatch *json.UnmarshalTypeError
+	require.ErrorAs(t, err, &mismatch)
+	require.Equal(t, "1.categories", mismatch.Field)
+	require.Equal(t, reflect.TypeFor[[]string](), mismatch.Type)
+	require.Equal(t, "string", mismatch.Value)
+	require.NotContains(t, mismatch.Error(), "submitted-value-marker")
+	require.NotContains(t, err.Error(), "private-marker")
+}
+
+func TestRequiredPresenceReportsDeclaredRootField(t *testing.T) {
+	type inputBody struct {
+		ID int `json:"id" required:"true"`
+	}
+	target := reflect.TypeFor[*inputBody]()
+	err := ValidateRequired([]byte(`{"value":"submitted-value-marker"}`), target)
+	var missing *input.RequiredFieldError
+	require.ErrorAs(t, err, &missing)
+	require.Equal(t, "id", missing.Field)
+	require.NotContains(t, err.Error(), "submitted-value-marker")
+	require.NoError(t, ValidateRequired([]byte(`{"id":0}`), target))
 }
