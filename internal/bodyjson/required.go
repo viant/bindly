@@ -85,10 +85,15 @@ func (p *internalPlan) validateRequired(raw []byte, target reflect.Type, path st
 			}
 			// Scalar choices and integer wrappers have no nested required
 			// storage fields. The native decoder validates their wire forms.
-			if present && !isScalarChoiceField(field.field.Field.Tag, field.field.Field.ReflectedType) && field.input.policy.InputDomain().Wrapper == "" {
-				if err := field.child.validateRequired(value, field.field.Field.ReflectedType, path+"."+field.field.Name); err != nil {
-					return err
-				}
+			if !present || isScalarChoiceField(field.field.Field.Tag, field.field.Field.ReflectedType) {
+				continue
+			}
+			domain := field.input.policy.InputDomain()
+			if domain.Wrapper != "" || domain.String && domain.Array {
+				continue
+			}
+			if err := field.child.validateRequired(value, field.field.Field.ReflectedType, path+"."+field.field.Name); err != nil {
+				return err
 			}
 		}
 	}

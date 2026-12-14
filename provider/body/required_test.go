@@ -102,3 +102,59 @@ func TestRequiredPresenceReportsDeclaredRootField(t *testing.T) {
 	require.NotContains(t, err.Error(), "submitted-value-marker")
 	require.NoError(t, ValidateRequired([]byte(`{"id":0}`), target))
 }
+
+func TestRequiredPresenceUsesCommaStringWireShape(t *testing.T) {
+	type record struct {
+		Categories []string `json:"categories" required:"true"`
+	}
+	type root struct {
+		Rows []*record `json:"rows"`
+	}
+	target := reflect.TypeFor[root]()
+	rewrite, err := shape.CompileRewrite(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	metadata, err := rewrite.RewriteRepresentation(func(_ string, parent reflect.Type, field *shape.FieldMetadata) (*shape.FieldMetadata, error) {
+		if parent == reflect.TypeFor[record]() && field.Name == "Categories" {
+			return &shape.FieldMetadata{Name: field.Name, Tag: `json:"categories" required:"true" jsonx:"commaStringToSlice,null=omit"`}, nil
+		}
+		return nil, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, raw string
+		want      []string
+	}{
+		{"comma string", `{"rows":[{"categories":"one,two"}]}`, []string{"one", "two"}},
+		{"native array", `{"rows":[{"categories":["one"]}]}`, []string{"one"}},
+		{"omitted required member", `{"rows":[{}]}`, nil},
+		{"malformed value", `{"rows":[{"categories":1}]}`, nil},
+		{"malformed array element", `{"rows":[{"categories":[1]}]}`, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source, err := New([]byte(tc.raw), "application/json", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			value, found, err := source.ValueWithBodyRepresentation(t.Context(), target, "", metadata, "", "")
+			if tc.want == nil {
+				if err == nil {
+					t.Fatal("expected the request to be rejected")
+				}
+				return
+			}
+			if err != nil || !found {
+				t.Fatalf("found=%v, err=%v", found, err)
+			}
+			if got := value.(root).Rows[0].Categories; !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("categories=%v, want %v", got, tc.want)
+			}
+		})
+	}
+	if err := ValidateRequired([]byte(`{"rows":[{"categories":"one,two"}]}`), target); err == nil {
+		t.Fatal("untagged arrays must still reject a string")
+	}
+}
